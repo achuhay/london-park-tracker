@@ -1,3 +1,4 @@
+import { useCity } from "@/hooks/use-city";
 import { Filter, X, ChevronDown } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -105,6 +106,7 @@ function MultiSelectFilter({
 }
 
 export function ParkFilter({ filters, setFilters, uniqueBoroughs, uniqueTypes, uniqueAccessCategories }: ParkFilterProps) {
+  const { region } = useCity();
   const selectedBoroughs = filters.borough ? filters.borough.split(',').filter(Boolean) : [];
   const selectedTypes = filters.siteType ? filters.siteType.split(',').filter(Boolean) : [];
   const selectedAccess = filters.accessCategory ? filters.accessCategory.split(',').filter(Boolean) : [];
@@ -146,11 +148,11 @@ export function ParkFilter({ filters, setFilters, uniqueBoroughs, uniqueTypes, u
         </div>
 
         <MultiSelectFilter
-          label="Borough"
+          label={region.One}
           options={uniqueBoroughs}
           selectedValues={selectedBoroughs}
           onChange={(values) => handleMultiSelectChange('borough', values)}
-          placeholder="All Boroughs"
+          placeholder={`All ${region.Many}`}
         />
 
         <MultiSelectFilter

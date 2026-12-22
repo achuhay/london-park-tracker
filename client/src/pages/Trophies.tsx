@@ -1,11 +1,13 @@
 import { useGamification } from "@/hooks/use-gamification";
 import { useBoroughAchievements } from "@/hooks/use-parks";
+import { useCity } from "@/hooks/use-city";
+import { Link } from "wouter";
 import {
-  MILESTONE_BADGES,
+  getMilestoneBadges,
   STREAK_BADGES,
   LOCAL_LEGEND_TIERS,
-  ACTIVITY_BADGES,
-  BOROUGH_COLLECTOR_BADGES,
+  getActivityBadges,
+  getBoroughCollectorBadges,
 } from "@shared/milestones";
 
 function BadgeTile({
@@ -49,6 +51,9 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 export default function Trophies() {
   const { data } = useGamification();
   const { data: boroughAchievements } = useBoroughAchievements();
+  const city = useCity();
+  const collectorBadges = getBoroughCollectorBadges(city.slug);
+  const activityBadges = getActivityBadges(city.slug);
 
   const earnedMilestones = new Set(data?.milestones.earned ?? []);
   const earnedActivity = new Set(data?.activityBadges.earned ?? []);
@@ -56,7 +61,7 @@ export default function Trophies() {
   // Borough collector badges
   const boroughCollectorEarned = new Set<string>();
   if (boroughAchievements) {
-    for (const bc of BOROUGH_COLLECTOR_BADGES) {
+    for (const bc of collectorBadges) {
       const count = boroughAchievements.filter(a => a.tier === bc.requiredTier || (
         bc.requiredTier === "bronze" && ["bronze","silver","gold","king"].includes(a.tier) ||
         bc.requiredTier === "silver" && ["silver","gold","king"].includes(a.tier) ||
@@ -70,7 +75,10 @@ export default function Trophies() {
   return (
     <div className="min-h-screen bg-background p-4 pb-20 max-w-2xl mx-auto space-y-8">
       <div>
-        <h1 className="text-2xl font-bold">Trophy Cabinet 🏆</h1>
+        <Link href={city.path} className="text-xs font-semibold text-muted-foreground hover:text-foreground transition-colors">
+          ← {city.challengeName}
+        </Link>
+        <h1 className="text-2xl font-bold mt-1">Trophy Cabinet 🏆</h1>
         <p className="text-sm text-muted-foreground mt-1">
           {data ? `${earnedMilestones.size + earnedActivity.size} badges earned so far` : "Log in to see your badges"}
         </p>
@@ -79,7 +87,7 @@ export default function Trophies() {
       {/* Milestones */}
       <Section title="Milestones">
         <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
-          {MILESTONE_BADGES.map(b => (
+          {getMilestoneBadges(city.slug).map(b => (
             <BadgeTile
               key={b.id}
               emoji={b.emoji}
@@ -93,9 +101,9 @@ export default function Trophies() {
       </Section>
 
       {/* Borough Collector */}
-      <Section title="Borough Collector">
+      <Section title={`${city.region.One} Collector`}>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-          {BOROUGH_COLLECTOR_BADGES.map(b => (
+          {collectorBadges.map(b => (
             <BadgeTile
               key={b.id}
               emoji={b.emoji}
@@ -147,7 +155,7 @@ export default function Trophies() {
 
       {/* Activity badges by category */}
       {(["geography", "single_run", "distance", "calendar", "personality", "social"] as const).map(cat => {
-        const catBadges = ACTIVITY_BADGES.filter(b => b.category === cat);
+        const catBadges = activityBadges.filter(b => b.category === cat);
         const catLabels: Record<string, string> = {
           geography: "Geography",
           single_run: "Single Run",

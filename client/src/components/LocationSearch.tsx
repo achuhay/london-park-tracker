@@ -1,3 +1,4 @@
+import { useCity } from "@/hooks/use-city";
 import { useState, useEffect, useRef } from "react";
 import { X, Loader2, MapPin } from "lucide-react";
 import type { LocationPoint } from "@/lib/route-utils";
@@ -18,8 +19,6 @@ interface LocationSearchProps {
   dotColor: string;      // Tailwind bg colour class for the dot, e.g. "bg-green-500"
 }
 
-// Greater London bounding box for Nominatim
-const LONDON_VIEWBOX = "-0.5105,51.2868,0.3340,51.6862";
 
 export function LocationSearch({
   label,
@@ -29,6 +28,7 @@ export function LocationSearch({
   accentColor,
   dotColor,
 }: LocationSearchProps) {
+  const { searchViewbox } = useCity();
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<NominatimResult[]>([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -65,7 +65,7 @@ export function LocationSearch({
         url.searchParams.set("format", "json");
         url.searchParams.set("limit", "5");
         url.searchParams.set("countrycodes", "gb");
-        url.searchParams.set("viewbox", LONDON_VIEWBOX);
+        url.searchParams.set("viewbox", searchViewbox);
         url.searchParams.set("bounded", "1");
         url.searchParams.set("addressdetails", "1");
 

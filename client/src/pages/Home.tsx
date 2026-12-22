@@ -1,7 +1,10 @@
 import { useState, useMemo, useCallback, useEffect, useRef } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { BarChart, Bar, Cell, ResponsiveContainer } from "recharts";
-import { useParks, useParkStats, useToggleParkComplete, useFilterOptions, useBoroughAchievements } from "@/hooks/use-parks";
+import { useParks, useParkStats, useToggleParkComplete, useFilterOptions, useBoroughAchievements, useYearChallenge } from "@/hooks/use-parks";
+import { useCity } from "@/hooks/use-city";
+import { CitySwitcher } from "@/components/CitySwitcher";
+import { cityPath } from "@shared/cities";
 import { useAppConfig } from "@/hooks/use-config";
 import { MapContainer, TileLayer, Polygon, CircleMarker, Popup, LayersControl, Polyline } from "react-leaflet";
 import { MapController } from "@/components/MapController";
@@ -32,6 +35,7 @@ import type { ParkResponse } from "@shared/routes";
 import { parkOutlineToLeaflet } from "@/lib/park-geometry";
 
 export default function Home() {
+  const city = useCity();
   const { data: appConfig } = useAppConfig();
   const cartoApiKey = appConfig?.cartoApiKey;
   const [showAllParks, setShowAllParks] = useState(false);
@@ -127,25 +131,19 @@ export default function Home() {
 
   const { data: allParks = [], isLoading: isLoadingParks, error } = useParks(activeFilters);
   // Route planner: all its state lives in this one hook (see components/route-planner)
-  const planner = useRoutePlanner(allParks);
+  const planner = useRoutePlanner(allParks, city.slug);
   const { data: stats, isLoading: isLoadingStats } = useParkStats();
   const { data: filterOptions } = useFilterOptions();
   const toggleComplete = useToggleParkComplete();
   const { data: achievements } = useBoroughAchievements();
   const { data: gamification } = useGamification();
 
-  // 500 Parks Challenge — annual tracker
-  const { data: challenge } = useQuery<{
-    totalVisits: number;
-    weekly: { week: number; visits: number }[];
-    year: number;
-    target: number;
-  }>({ queryKey: ["/api/stats/year-challenge"] });
+  // Annual tracker (500 parks a year in London, 100 in Edinburgh)
+  const { data: challenge } = useYearChallenge();
 
   const challengeStats = useMemo(() => {
-    const CHALLENGE_TARGET = 500;
     const totalVisits = challenge?.totalVisits ?? 0;
-    const progressPct = Math.min(100, (totalVisits / CHALLENGE_TARGET) * 100);
+    const progressPct = Math.min(100, (totalVisits / city.yearTarget) * 100);
     const weeksElapsed = challenge?.weekly.length ?? 0;
     const weeksLeft = Math.max(0, 52 - weeksElapsed);
     const weeklyRate = weeksElapsed > 0 ? totalVisits / weeksElapsed : 0;
@@ -159,7 +157,7 @@ export default function Home() {
     }));
 
     return { totalVisits, progressPct, projected, weeklyBars };
-  }, [challenge]);
+  }, [challenge, city.yearTarget]);
 
   // Filter parks based on active toggles
   // showOnly2026: keeps parks completed this year + all incomplete parks
@@ -254,13 +252,13 @@ export default function Home() {
         onToggleFavourites={setShowFavouritesOnly}
       />
 
-      {/* 500 Parks Challenge */}
+      {/* Yearly parks challenge */}
       {challenge && (
         <div className="bg-card rounded-xl border border-border p-3 space-y-2">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-1.5">
               <Trophy className="w-3.5 h-3.5 text-amber-500" />
-              <span className="text-xs font-semibold">500 Parks {challenge.year}</span>
+              <span className="text-xs font-semibold">{city.yearTarget} Parks {challenge.year}</span>
             </div>
             <div className="flex items-center gap-1.5">
               <label htmlFor="toggle-2026" className="text-[10px] text-muted-foreground cursor-pointer select-none">
@@ -277,7 +275,7 @@ export default function Home() {
 
           <div className="flex items-baseline gap-1">
             <span className="text-2xl font-bold">{challengeStats.totalVisits}</span>
-            <span className="text-xs text-muted-foreground">/ 500 parks</span>
+            <span className="text-xs text-muted-foreground">/ {city.yearTarget} parks</span>
             <span className="ml-auto text-xs font-semibold text-primary">
               {challengeStats.progressPct.toFixed(1)}%
             </span>
@@ -378,13 +376,13 @@ export default function Home() {
       {/* Trophy Cabinet & Leaderboard links */}
       <div className="flex gap-2">
         <a
-          href="/trophies"
+          href={cityPath(city.slug, "/trophies")}
           className="flex-1 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 rounded-xl p-2.5 text-center text-xs font-semibold text-amber-700 dark:text-amber-400 hover:bg-amber-100 transition-colors"
         >
           🏆 Trophies
         </a>
         <a
-          href="/leaderboards"
+          href={cityPath(city.slug, "/leaderboards")}
           className="flex-1 bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 rounded-xl p-2.5 text-center text-xs font-semibold text-blue-700 dark:text-blue-400 hover:bg-blue-100 transition-colors"
         >
           🏅 Leaderboards
@@ -396,7 +394,7 @@ export default function Home() {
       {/* Borough badges — desktop only (mobile has its own Badges tab) */}
       {achievements && achievements.length > 0 && (
         <div className="hidden md:block space-y-2">
-          <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Borough Badges</p>
+          <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">{city.region.One} Badges</p>
           <BoroughAchievementsGrid
             achievements={achievements}
             onBoroughClick={toggleBorough}
@@ -417,11 +415,12 @@ export default function Home() {
         <div className="bg-[#25391D] -mx-4 -mt-4 px-5 pt-5 pb-5 mb-3 rounded-b-2xl flex-shrink-0">
           <img src="/detour-logo-white.svg" alt="Detour" className="h-8 w-auto" />
           <h1 className="mt-2 text-[#F5EDD9] text-lg font-semibold italic leading-tight" style={{ fontFamily: 'var(--font-display)' }}>
-            London Park Challenge
+            {city.challengeName}
           </h1>
           <p className="mt-0.5 text-[#F5EDD9]/60 text-[10px] font-semibold uppercase tracking-[0.22em]" style={{ fontFamily: 'var(--font-body)' }}>
             Off the beaten path
           </p>
+          <CitySwitcher onDark className="mt-4 flex w-full" />
         </div>
 
         <div className="flex flex-col gap-3 pb-4">
@@ -429,7 +428,7 @@ export default function Home() {
         </div>
 
         <div className="pt-3 mt-3 border-t border-border flex items-center justify-between flex-shrink-0">
-          <a href="/marathon" className="text-xs text-muted-foreground hover:text-foreground transition-colors">
+          <a href={cityPath(city.slug, "/marathon")} className="text-xs text-muted-foreground hover:text-foreground transition-colors">
             Marathon Planner
           </a>
           <a href="/admin" className="text-xs text-muted-foreground hover:text-foreground transition-colors">
@@ -454,9 +453,12 @@ export default function Home() {
             </div>
           </div>
         )}
+        {/* City links — on phones the sidebar (and its links) is hidden behind the map */}
+        <CitySwitcher className="absolute top-4 max-[359px]:top-[4.5rem] left-4 z-[1000] md:hidden" />
+
         {/* Borough filter pill — shown when boroughs are selected via badge tap */}
         {selectedBoroughs.length > 0 && (
-          <div className="absolute top-4 left-4 z-[1000] md:left-[calc(20rem+1rem)] flex items-center gap-1.5 flex-wrap max-w-xs">
+          <div className="absolute top-[4.5rem] max-[359px]:top-32 md:top-4 left-4 z-[1000] md:left-[calc(20rem+1rem)] flex items-center gap-1.5 flex-wrap max-w-xs">
             {selectedBoroughs.map((b: string) => (
               <button
                 key={b}
@@ -634,6 +636,7 @@ export default function Home() {
             {/* Brand header */}
             <div className="bg-[#25391D] px-5 pt-10 pb-5">
               <img src="/detour-logo-white.svg" alt="Detour" className="h-7 w-auto" />
+              <CitySwitcher onDark className="mt-4 flex w-full" />
             </div>
 
             <div className="p-4 space-y-3">
@@ -692,13 +695,13 @@ export default function Home() {
                   {/* Quick links */}
                   <div className="flex gap-2">
                     <a
-                      href="/trophies"
+                      href={cityPath(city.slug, "/trophies")}
                       className="flex-1 bg-amber-50 border border-amber-200 rounded-xl p-3 text-center text-xs font-semibold text-amber-700 hover:bg-amber-100 transition-colors"
                     >
                       🏆 Trophy Cabinet
                     </a>
                     <a
-                      href="/leaderboards"
+                      href={cityPath(city.slug, "/leaderboards")}
                       className="flex-1 bg-blue-50 border border-blue-200 rounded-xl p-3 text-center text-xs font-semibold text-blue-700 hover:bg-blue-100 transition-colors"
                     >
                       🏅 Leaderboards
@@ -706,7 +709,7 @@ export default function Home() {
                   </div>
 
                   <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                    Borough Badges
+                    {city.region.One} Badges
                   </p>
                   {achievements && achievements.length > 0 ? (
                     <BoroughAchievementsGrid
@@ -720,7 +723,7 @@ export default function Home() {
                     />
                   ) : (
                     <p className="text-sm text-muted-foreground">
-                      Complete 25% of a borough's parks to earn your first badge.
+                      Complete 25% of a {city.region.one}'s parks to earn your first badge.
                     </p>
                   )}
                 </div>
@@ -732,27 +735,27 @@ export default function Home() {
         {viewMode === "map" ? (
           <div className="w-full h-full">
              <MapContainer
-               center={[51.505, -0.09]}
-               zoom={11}
+               center={city.mapCenter}
+               zoom={city.mapZoom}
                style={{ height: "100%", width: "100%" }}
                zoomControl={false}
              >
               <LayersControl position="bottomright">
                 <LayersControl.BaseLayer checked name="Clean Light">
                    <TileLayer
-                    attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a> | Parks &copy; <a href="https://www.gigl.org.uk/">GiGL</a> (OGL v3)'
+                    attribution={`&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a> | ${city.parksCredit}`}
                     url={`https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png${cartoApiKey ? `?key=${cartoApiKey}` : ""}`}
                   />
                 </LayersControl.BaseLayer>
                 <LayersControl.BaseLayer name="Clean Dark">
                    <TileLayer
-                    attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a> | Parks &copy; <a href="https://www.gigl.org.uk/">GiGL</a> (OGL v3)'
+                    attribution={`&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a> | ${city.parksCredit}`}
                     url={`https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png${cartoApiKey ? `?key=${cartoApiKey}` : ""}`}
                   />
                 </LayersControl.BaseLayer>
                 <LayersControl.BaseLayer name="Satellite">
                    <TileLayer
-                    attribution='Tiles &copy; Esri &mdash; Source: Esri, i-cubed, USDA, USGS, AEX, GeoEye, Getmapping, Aerogrid, IGN, IGP, UPR-EGP, and the GIS User Community | Parks &copy; <a href="https://www.gigl.org.uk/">GiGL</a> (OGL v3)'
+                    attribution={`Tiles &copy; Esri &mdash; Source: Esri, i-cubed, USDA, USGS, AEX, GeoEye, Getmapping, Aerogrid, IGN, IGP, UPR-EGP, and the GIS User Community | ${city.parksCredit}`}
                     url="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
                   />
                 </LayersControl.BaseLayer>

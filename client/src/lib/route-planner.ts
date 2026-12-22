@@ -268,7 +268,7 @@ const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replac
  * A GPX "track" (the exact line to follow, point by point) plus a waypoint for each park.
  * Komoot, Garmin Connect, Strava, Apple Maps-based apps and most watches import this as-is.
  */
-export function buildGpx(plan: PlanState, result: PlanResult, parkNames: Map<number, string>, title: string): string {
+export function buildGpx(plan: PlanState, result: PlanResult, parkNames: Map<number, string>, title: string, challengeName: string): string {
   const parkWpts = plan.stops
     .filter((s) => s.kind === "park")
     .map((s) => `  <wpt lat="${s.lat.toFixed(6)}" lon="${s.lng.toFixed(6)}">\n    <name>${esc(parkNames.get(s.parkId!) ?? s.name)}</name>\n    <type>Park</type>\n  </wpt>`);
@@ -277,9 +277,9 @@ export function buildGpx(plan: PlanState, result: PlanResult, parkNames: Map<num
       ? `      <trkpt lat="${lat.toFixed(6)}" lon="${lng.toFixed(6)}"/>`
       : `      <trkpt lat="${lat.toFixed(6)}" lon="${lng.toFixed(6)}"><ele>${ele.toFixed(1)}</ele></trkpt>`,
   );
-  const desc = `${result.distanceKm.toFixed(1)} km, ${result.parks.filter((p) => p.counts).length} parks. Planned with Detour — London Park Challenge.`;
+  const desc = `${result.distanceKm.toFixed(1)} km, ${result.parks.filter((p) => p.counts).length} parks. Planned with Detour — ${challengeName}.`;
   return `<?xml version="1.0" encoding="UTF-8"?>
-<gpx version="1.1" creator="Detour London Park Challenge" xmlns="http://www.topografix.com/GPX/1/1" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.topografix.com/GPX/1/1 http://www.topografix.com/GPX/1/1/gpx.xsd">
+<gpx version="1.1" creator="Detour ${challengeName}" xmlns="http://www.topografix.com/GPX/1/1" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.topografix.com/GPX/1/1 http://www.topografix.com/GPX/1/1/gpx.xsd">
   <metadata>
     <name>${esc(title)}</name>
     <desc>${esc(desc)}</desc>

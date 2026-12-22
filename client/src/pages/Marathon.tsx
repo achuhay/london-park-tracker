@@ -1,3 +1,4 @@
+import { useCity } from "@/hooks/use-city";
 import { useState, useMemo, useRef, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { format, startOfWeek, subWeeks } from "date-fns";
@@ -59,6 +60,7 @@ function formatTime(totalSec: number): string {
 }
 
 export default function Marathon() {
+  const city = useCity();
   const saved = loadGoal();
   const [raceDate, setRaceDate] = useState(saved?.raceDate ?? "");
   const [goalHours, setGoalHours] = useState(saved?.goalHours ?? 4);
@@ -250,7 +252,7 @@ export default function Marathon() {
       {/* Header */}
       <div className="border-b border-border bg-background sticky top-0 z-10">
         <div className="max-w-5xl mx-auto px-4 py-4 flex items-center gap-4">
-          <a href="/">
+          <a href={city.path}>
             <Button variant="ghost" size="sm" className="gap-1.5">
               <ArrowLeft className="w-4 h-4" />
               Back to map
@@ -656,7 +658,7 @@ export default function Marathon() {
             <p className="text-sm mt-1 max-w-xs mx-auto">
               Connect Strava and sync your runs on the home page to see your training data here.
             </p>
-            <a href="/">
+            <a href={city.path}>
               <Button variant="outline" size="sm" className="mt-4">
                 <ArrowLeft className="w-3.5 h-3.5 mr-1.5" />
                 Go to home page

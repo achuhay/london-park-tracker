@@ -1,5 +1,4 @@
 import { useState, useEffect, useRef } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { MapContainer, TileLayer, Polyline, Polygon, useMap } from "react-leaflet";
@@ -16,7 +15,9 @@ import {
   RotateCcw,
 } from "lucide-react";
 import { decodePolyline } from "@/hooks/use-strava";
-import { useParkStats } from "@/hooks/use-parks";
+import { useParkStats, useYearChallenge } from "@/hooks/use-parks";
+import { useCity } from "@/hooks/use-city";
+import { CITIES, toCity, type CityConfig } from "@shared/cities";
 import type { SyncResult } from "./StravaButton";
 import { parkOutlineToLeaflet } from "@/lib/park-geometry";
 import { StarRating } from "@/components/StarRating";
@@ -58,6 +59,7 @@ function closestRouteIndex(lat: number, lng: number, routePoints: [number, numbe
 // Build the gamified Strava post body
 function buildDefaultPost(
   data: SyncResult,
+  city: CityConfig,
   stats?: { completed: number; total: number } | null,
   yearVisits?: number | null,
   routePoints?: [number, number][] | null,
@@ -101,22 +103,22 @@ function buildDefaultPost(
   if (stats && stats.total > 0) {
     const pct = ((stats.completed / stats.total) * 100).toFixed(1);
     lines.push("\u{1F3AF} Progress");
-    lines.push(`${stats.completed} / ${stats.total} parks in London (${pct}%)`);
+    lines.push(`${stats.completed} / ${stats.total} parks in ${city.name} (${pct}%)`);
     lines.push(`${textProgressBar(parseFloat(pct))} ${pct}%`);
   }
 
-  // 500 Parks Challenge — no blank line between sections
+  // Yearly challenge — no blank line between sections
   if (yearVisits != null && yearVisits > 0) {
     const year = new Date().getFullYear();
-    const challengePct = Math.min(100, (yearVisits / 500) * 100);
-    lines.push(`${year} Challenge: ${yearVisits} / 500 parks!`);
+    const challengePct = Math.min(100, (yearVisits / city.yearTarget) * 100);
+    lines.push(`${year} Challenge: ${yearVisits} / ${city.yearTarget} parks!`);
     lines.push(`${textProgressBar(challengePct)} ${challengePct.toFixed(1)}%`);
   }
 
   // Call to action
-  lines.push("\u{1F33F} London has over 3,000 parks - why not visit them all?");
+  lines.push(`\u{1F33F} ${city.name} has ${city.parksInCity} parks - why not visit them all?`);
   lines.push("\u{1F3C5}Join the challenge!");
-  lines.push("www.challenge.detour.food");
+  lines.push(`www.challenge.detour.food${city.path === "/" ? "" : city.path}`);
 
   // Full park list — ALL visited parks (new + revisits), sorted by route order.
   // ✅ = new park this run, 🔁 = previously visited
@@ -201,14 +203,16 @@ export function RunSummaryModal({ open, onClose, data }: RunSummaryModalProps) {
   const ratings = useParkRatings();
   const ratePark = useRatePark();
 
+  // Which city was this run in? Go by its parks — a run synced from the London page may have
+  // been in Edinburgh. With no parks on it, assume the city being looked at. A first sync of
+  // many runs can include both.
+  const pageCity = useCity();
+  const runCities = Array.from(new Set((data?.parksVisited ?? []).map((p) => toCity(p.city))));
+  const city = runCities.length === 0 || runCities.includes(pageCity.slug) ? pageCity : CITIES[runCities[0]];
+
   // Fetch stats for progress section in Strava post
-  const { data: stats } = useParkStats();
-  const { data: challenge } = useQuery<{
-    totalVisits: number;
-    weekly: { week: number; visits: number }[];
-    year: number;
-    target: number;
-  }>({ queryKey: ["/api/stats/year-challenge"] });
+  const { data: stats } = useParkStats(city.slug);
+  const { data: challenge } = useYearChallenge(city.slug);
 
   // Helper to generate defaults (used on open and for reset button)
   const generateDefaults = () => {
@@ -219,6 +223,7 @@ export function RunSummaryModal({ open, onClose, data }: RunSummaryModalProps) {
       : null;
     const postText = buildDefaultPost(
       data,
+      city,
       stats ? { completed: stats.completed, total: stats.total } : null,
       challenge?.totalVisits ?? null,
       rPoints,
@@ -444,7 +449,7 @@ export function RunSummaryModal({ open, onClose, data }: RunSummaryModalProps) {
             {Object.keys(boroughMap).length > 0 && (
               <div>
                 <p className="text-xs text-muted-foreground font-semibold uppercase tracking-wide mb-2">
-                  Boroughs
+                  {runCities.length > 1 ? "Areas" : city.region.Many}
                 </p>
                 <div className="flex flex-wrap gap-1.5">
                   {Object.entries(boroughMap).map(([borough, { total, newCount: bc }]) => (
@@ -547,7 +552,7 @@ export function RunSummaryModal({ open, onClose, data }: RunSummaryModalProps) {
               scrollWheelZoom={true}
             >
               <TileLayer
-                attribution='&copy; <a href="https://carto.com/attributions">CARTO</a> | Parks &copy; <a href="https://www.gigl.org.uk/">GiGL</a> (OGL v3)'
+                attribution={`&copy; <a href="https://carto.com/attributions">CARTO</a> | ${city.parksCredit}`}
                 url={`https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png${cartoApiKey ? `?key=${cartoApiKey}` : ""}`}
               />
               {/* Auto-fit map to route bounds */}

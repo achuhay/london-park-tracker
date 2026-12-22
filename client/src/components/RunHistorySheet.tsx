@@ -2,6 +2,8 @@ import { useState, useEffect } from "react";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Loader2, ChevronRight, Trophy } from "lucide-react";
 import { SiStrava } from "react-icons/si";
+import { DEFAULT_CITY } from "@shared/cities";
+import { useCity } from "@/hooks/use-city";
 import type { SyncResult } from "./StravaButton";
 
 interface StoredRun {
@@ -26,18 +28,19 @@ export function RunHistorySheet({ open, onClose, onSelectRun }: RunHistorySheetP
   const [isLoading, setIsLoading] = useState(false);
   const [loadingId, setLoadingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const city = useCity();
 
   // Fetch the list of synced runs whenever the sheet opens
   useEffect(() => {
     if (!open) return;
     setIsLoading(true);
     setError(null);
-    fetch("/api/strava/runs", { credentials: "include" })
+    fetch(`/api/strava/runs?city=${city.slug}`, { credentials: "include" })
       .then((r) => (r.ok ? r.json() : Promise.reject("Failed to load")))
       .then((data) => setRuns(Array.isArray(data) ? data : []))
       .catch(() => setError("Couldn't load your runs. Try again."))
       .finally(() => setIsLoading(false));
-  }, [open]);
+  }, [open, city.slug]);
 
   const openSummary = async (stravaId: string) => {
     setLoadingId(stravaId);
@@ -85,9 +88,11 @@ export function RunHistorySheet({ open, onClose, onSelectRun }: RunHistorySheetP
             <p className="text-sm text-muted-foreground text-center py-12 px-4">{error}</p>
           ) : runs.length === 0 ? (
             <div className="text-center py-12 px-4">
-              <p className="text-sm font-medium text-foreground">No runs synced yet</p>
+              <p className="text-sm font-medium text-foreground">
+                {city.slug === DEFAULT_CITY ? "No runs synced yet" : `No runs through ${city.name} parks yet`}
+              </p>
               <p className="text-xs text-muted-foreground mt-1">
-                Use "Sync Latest Run" to record your first run.
+                Use "Sync Latest Run" to record your first {city.slug === DEFAULT_CITY ? "run" : "one"}.
               </p>
             </div>
           ) : (

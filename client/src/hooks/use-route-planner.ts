@@ -1,6 +1,6 @@
 /**
  * All of the route planner's state and actions in one place, so the page only needs:
- *   const planner = useRoutePlanner(allParks);
+ *   const planner = useRoutePlanner(allParks, city);
  *   <RoutePlannerLayer planner={planner} />   (inside the map)
  *   <RoutePlannerShell planner={planner} allParks={allParks} />   (the panel / bottom sheet)
  *
@@ -10,22 +10,24 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ParkResponse } from "@shared/routes";
 import type { LocationPoint } from "@/lib/route-utils";
+import { DEFAULT_CITY, type CitySlug } from "@shared/cities";
 import {
   EMPTY_PLAN, applyAdjustments, autoOrderPlan, bestInsertIndex, canRoute, fetchPlan, newStopId,
   orderedStops, parkStop, planRequestBody, pointStop, stopsIndexAfterWaypoint, straightKm, suggestLoop,
   type LatLng, type PlanResult, type PlanState, type PlanStop, type RouteMode,
 } from "@/lib/route-planner";
 
-const PLAN_KEY = "routePlanner.plan.v2";
+// Each city keeps its own saved plan (London uses the original key, so existing plans carry on)
+const planKey = (city: CitySlug) => "routePlanner.plan.v2" + (city === DEFAULT_CITY ? "" : `.${city}`);
 /** Most parks auto-plan picks in one go (a route can hold 100 stops). */
 export const MAX_AUTO_PARKS = 70;
 
 export interface PlannerNotice { message: string; kind: "error" | "info" }
 const PREVIEW_KEY = "routePreviewBeforeAdd"; // same key the old planner used, so the setting carries over
 
-function loadPlan(): PlanState {
+function loadPlan(city: CitySlug): PlanState {
   try {
-    const saved = JSON.parse(localStorage.getItem(PLAN_KEY) || "null");
+    const saved = JSON.parse(localStorage.getItem(planKey(city)) || "null");
     if (saved && Array.isArray(saved.stops)) return { ...EMPTY_PLAN, ...saved };
   } catch { /* storage unavailable or corrupt */ }
   return EMPTY_PLAN;
@@ -33,9 +35,9 @@ function loadPlan(): PlanState {
 
 const keyOf = (plan: PlanState) => (canRoute(plan) ? JSON.stringify(planRequestBody(plan)) : null);
 
-export function useRoutePlanner(allParks: ParkResponse[]) {
+export function useRoutePlanner(allParks: ParkResponse[], city: CitySlug) {
   const [isPlanning, setIsPlanning] = useState(false);
-  const [plan, setPlanState] = useState<PlanState>(loadPlan);
+  const [plan, setPlanState] = useState<PlanState>(() => loadPlan(city));
   const planRef = useRef(plan);
   const history = useRef<PlanState[]>([]);
   const [canUndo, setCanUndo] = useState(false);
@@ -73,8 +75,8 @@ export function useRoutePlanner(allParks: ParkResponse[]) {
   }, [replacePlan]);
 
   useEffect(() => {
-    try { localStorage.setItem(PLAN_KEY, JSON.stringify(plan)); } catch { /* storage unavailable */ }
-  }, [plan]);
+    try { localStorage.setItem(planKey(city), JSON.stringify(plan)); } catch { /* storage unavailable */ }
+  }, [plan, city]);
 
   // ── Snap to paths whenever the plan changes ──
   const key = useMemo(() => keyOf(plan), [plan]);

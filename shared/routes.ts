@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { insertParkSchema, parks } from './schema';
+import { CITY_SLUGS } from './cities';
 
 // ============================================
 // SHARED ERROR SCHEMAS
@@ -26,6 +27,7 @@ export const api = {
       method: 'GET' as const,
       path: '/api/parks',
       input: z.object({
+        city: z.enum(CITY_SLUGS).optional(), // left out = London
         borough: z.string().optional(),
         siteType: z.string().optional(),
         accessCategory: z.string().optional(),
