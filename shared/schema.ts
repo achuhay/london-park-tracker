@@ -1,6 +1,7 @@
 import { pgTable, text, serial, boolean, timestamp, jsonb, index, integer, doublePrecision, unique } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
+import type { CitySlug } from "./cities";
 // Auth tables are imported here but defined in their own file to be clean
 export * from "./models/auth";
 
@@ -77,7 +78,8 @@ export type ParkRating = typeof parkRatings.$inferSelect;
 export const parks = pgTable("parks", {
   id: serial("id").primaryKey(),
   name: text("name").notNull(),
-  borough: text("borough").notNull(),
+  city: text("city").notNull().default("london"), // which city's page the park belongs to (shared/cities.ts)
+  borough: text("borough").notNull(), // London borough or Edinburgh council ward
   siteType: text("site_type").notNull(),
   openToPublic: text("open_to_public").notNull(), // Original: "Yes", "No", "Partially", etc.
   accessCategory: text("access_category"), // Simplified: "Public", "Partial", "Not Public"
@@ -111,7 +113,8 @@ export const parks = pgTable("parks", {
   gardensTrustInfo: text("gardens_trust_info"),
   adminNotes: text("admin_notes"),
 }, (table) => [
-  index("park_name_borough_idx").on(table.name, table.borough)
+  index("park_name_borough_idx").on(table.name, table.borough),
+  index("parks_city_idx").on(table.city),
 ]);
 
 // === BASE SCHEMAS ===
@@ -143,6 +146,7 @@ export type ParksListResponse = Park[];
 
 // Query/filter types
 export interface ParksQueryParams {
+  city?: CitySlug; // left out = every city (used when matching runs)
   borough?: string;
   siteType?: string;
   accessCategory?: string;

@@ -5,6 +5,7 @@ import { eq, and, lt, desc, sql, isNotNull, gte, inArray } from "drizzle-orm";
 import { storage } from "./storage";
 import crypto from "crypto";
 import { buildParkIndex, matchRoute } from "./park-matching";
+import { CITIES, DEFAULT_CITY, cityPath, toCity, type CitySlug } from "@shared/cities";
 
 const STRAVA_CLIENT_ID = process.env.STRAVA_CLIENT_ID;
 const STRAVA_CLIENT_SECRET = process.env.STRAVA_CLIENT_SECRET;
@@ -16,7 +17,8 @@ const APP_URL = process.env.APP_URL || undefined;
 
 // State storage for CSRF protection (in production, use Redis/DB)
 // No userId stored — the athlete ID from Strava becomes the userId after OAuth
-const oauthStates = new Map<string, { expiresAt: number }>();
+// city: the page they pressed Connect on, so they land back there afterwards
+const oauthStates = new Map<string, { expiresAt: number; city: CitySlug }>();
 
 // Auth middleware: checks for a valid session (set after Strava OAuth login).
 // Returns 401 if no session — the frontend shows a "Connect Strava" prompt.
@@ -56,7 +58,7 @@ interface StravaActivity {
 }
 
 // Decode Google polyline to array of [lat, lng]
-function decodePolyline(encoded: string): [number, number][] {
+export function decodePolyline(encoded: string): [number, number][] {
   const points: [number, number][] = [];
   let index = 0, lat = 0, lng = 0;
 
@@ -383,7 +385,8 @@ export function registerStravaRoutes(app: Express) {
     // Generate state for CSRF protection (userId comes from Strava after OAuth)
     const state = crypto.randomBytes(32).toString("hex");
     oauthStates.set(state, {
-      expiresAt: Date.now() + 10 * 60 * 1000 // 10 minutes
+      expiresAt: Date.now() + 10 * 60 * 1000, // 10 minutes
+      city: toCity(req.query.city),
     });
 
     // Build redirect URI — use APP_URL env var if set, otherwise derive from request headers
@@ -404,6 +407,8 @@ export function registerStravaRoutes(app: Express) {
     const code = req.query.code as string;
     const state = req.query.state as string;
     const error = req.query.error as string;
+    // Go back to the city page the person came from (London if we no longer know)
+    const home = cityPath(oauthStates.get(state)?.city ?? DEFAULT_CITY);
 
     // Log everything we received so we can debug
     console.log("[Strava] Callback received — query params:", JSON.stringify(req.query));
@@ -411,13 +416,13 @@ export function registerStravaRoutes(app: Express) {
 
     if (error) {
       console.error("Strava OAuth denied:", error);
-      return res.redirect(`/?strava=denied&strava_error=${encodeURIComponent(error)}`);
+      return res.redirect(`${home}?strava=denied&strava_error=${encodeURIComponent(error)}`);
     }
 
     if (!code || !state) {
       const missing = !code ? "code" : "state";
       console.error("[Strava] Missing param:", missing);
-      return res.redirect(`/?strava=error&strava_error=${encodeURIComponent(`Missing ${missing} parameter`)}`);
+      return res.redirect(`${home}?strava=error&strava_error=${encodeURIComponent(`Missing ${missing} parameter`)}`);
     }
 
     // Validate state for CSRF protection
@@ -425,12 +430,12 @@ export function registerStravaRoutes(app: Express) {
     if (!storedState || storedState.expiresAt < Date.now()) {
       oauthStates.delete(state);
       console.error("[Strava] State expired or invalid");
-      return res.redirect(`/?strava=expired&strava_error=${encodeURIComponent("OAuth state expired — please try again")}`);
+      return res.redirect(`${home}?strava=expired&strava_error=${encodeURIComponent("OAuth state expired — please try again")}`);
     }
     oauthStates.delete(state);
 
     if (!STRAVA_CLIENT_ID || !STRAVA_CLIENT_SECRET) {
-      return res.redirect("/?strava=not_configured");
+      return res.redirect(`${home}?strava=not_configured`);
     }
 
     try {
@@ -455,7 +460,7 @@ export function registerStravaRoutes(app: Express) {
       if (!response.ok) {
         const errText = await response.text();
         console.error("Strava token exchange failed:", response.status, errText);
-        return res.redirect(`/?strava=error&strava_error=${encodeURIComponent(`Token exchange failed (${response.status}): ${errText}`)}`);
+        return res.redirect(`${home}?strava=error&strava_error=${encodeURIComponent(`Token exchange failed (${response.status}): ${errText}`)}`);
       }
 
       const data: StravaTokenResponse = await response.json();
@@ -494,7 +499,7 @@ export function registerStravaRoutes(app: Express) {
       req.session.regenerate((regenErr: any) => {
         if (regenErr) {
           console.error("Session regenerate error:", regenErr);
-          return res.redirect(`/?strava=error&strava_error=${encodeURIComponent(`Session save failed: ${regenErr.message}`)}`);
+          return res.redirect(`${home}?strava=error&strava_error=${encodeURIComponent(`Session save failed: ${regenErr.message}`)}`);
         }
         req.session.userId = userId;
         req.session.athleteName = athleteName;
@@ -505,16 +510,16 @@ export function registerStravaRoutes(app: Express) {
         req.session.save((err: any) => {
           if (err) {
             console.error("Session save error:", err);
-            return res.redirect(`/?strava=error&strava_error=${encodeURIComponent(`Session save failed: ${err.message}`)}`);
+            return res.redirect(`${home}?strava=error&strava_error=${encodeURIComponent(`Session save failed: ${err.message}`)}`);
           }
           console.log(`[Strava] Signed in athlete ${userId} (${athleteName})`);
-          res.redirect("/?strava=connected");
+          res.redirect(`${home}?strava=connected`);
         });
       });
     } catch (error: any) {
       console.error("Strava OAuth error:", error);
       const errMsg = error?.message || String(error);
-      res.redirect(`/?strava=error&strava_error=${encodeURIComponent(`OAuth error: ${errMsg}`)}`);
+      res.redirect(`${home}?strava=error&strava_error=${encodeURIComponent(`OAuth error: ${errMsg}`)}`);
     }
   });
 
@@ -1181,10 +1186,12 @@ export function registerStravaRoutes(app: Express) {
     }
   });
 
-  // List all synced runs for the current user, most recent first, with park visit counts
+  // List synced runs for the current user, most recent first, with how many of the city's parks
+  // each one visited. London lists every run; other cities only list runs that visited a park there.
   app.get("/api/strava/runs", authMiddleware, async (req: any, res) => {
     const userId = req.user?.claims?.sub;
     if (!userId) return res.status(401).json({ error: "Unauthorized" });
+    const city = toCity(req.query.city);
 
     try {
       const activities = await db.select().from(stravaActivities)
@@ -1198,7 +1205,8 @@ export function registerStravaRoutes(app: Express) {
         count: sql<number>`cast(count(*) as int)`,
       })
         .from(parkVisits)
-        .where(isNotNull(parkVisits.activityId))
+        .innerJoin(parks, eq(parkVisits.parkId, parks.id))
+        .where(and(isNotNull(parkVisits.activityId), eq(parks.city, city)))
         .groupBy(parkVisits.activityId);
 
       const countMap = new Map(visitCounts.map((v) => [v.activityId, v.count]));
@@ -1208,7 +1216,7 @@ export function registerStravaRoutes(app: Express) {
         parkCount: countMap.get(act.id) ?? 0,
       }));
 
-      res.json(withCounts);
+      res.json(city === DEFAULT_CITY ? withCounts : withCounts.filter((run) => run.parkCount > 0));
     } catch (error) {
       console.error("Error fetching runs:", error);
       res.status(500).json({ error: "Failed to fetch runs" });
@@ -1313,13 +1321,15 @@ export function registerStravaRoutes(app: Express) {
     }
   });
 
-  // Annual 500-parks challenge stats: total visits this year + weekly cumulative breakdown
+  // Annual challenge stats (500 parks in London, 100 in Edinburgh): total visits this year + weekly cumulative breakdown
   // Works without auth — returns empty data for unauthenticated users
   app.get("/api/stats/year-challenge", async (req: any, res) => {
     const userId = req.session?.userId;
+    const city = toCity(req.query.city);
+    const target = CITIES[city].yearTarget;
     if (!userId) {
       const year = new Date().getFullYear();
-      return res.json({ totalVisits: 0, weekly: [], year, target: 500 });
+      return res.json({ totalVisits: 0, weekly: [], year, target });
     }
 
     try {
@@ -1341,6 +1351,7 @@ export function registerStravaRoutes(app: Express) {
         .innerJoin(parks, eq(parkVisits.parkId, parks.id))
         .where(and(
           eq(stravaActivities.userId, userId),
+          eq(parks.city, city),
           gte(parkVisits.visitDate, yearStart)
         ))
         .groupBy(parkVisits.parkId);
@@ -1369,7 +1380,7 @@ export function registerStravaRoutes(app: Express) {
         weekly.push({ week: w, visits: cumulative });
       }
 
-      res.json({ totalVisits: allVisitDates.length, weekly, year, target: 500 });
+      res.json({ totalVisits: allVisitDates.length, weekly, year, target });
     } catch (error) {
       console.error("Error fetching year challenge stats:", error);
       res.status(500).json({ error: "Failed to fetch challenge stats" });

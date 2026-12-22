@@ -58,6 +58,8 @@ A public-facing web app for tracking London parks you've run through. Users can 
 - Dev server setup: `server/index.ts`, `server/vite.ts`
 - Shared types & API schema: `shared/`
 - Database schema: `shared/schema.ts`
+- Cities (London at `/`, Edinburgh at `/edinburgh`): `shared/cities.ts`. Every park has a `city`, and every count must be limited to one city so London's numbers never change
+- Edinburgh park list: `server/data/edinburgh-parks.json`, made by `scripts/build-edinburgh-parks.ts` and added to the database once at server start by `server/edinburgh-import.ts`
 - Environment variables: `.env` (not in git — copy manually to new worktrees)
 - Dev server config: `.claude/launch.json` (port 3001)
 

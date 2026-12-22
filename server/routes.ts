@@ -2,6 +2,7 @@ import type { Express, Request, Response, NextFunction } from "express";
 import type { Server } from "http";
 import { storage } from "./storage";
 import { api } from "@shared/routes";
+import { CITIES, toCity } from "@shared/cities";
 import { z } from "zod";
 import { registerStravaRoutes } from "./strava";
 import { registerRoutingRoutes } from "./routing";
@@ -78,7 +79,8 @@ export async function registerRoutes(
 
   app.get(api.parks.list.path, async (req: any, res) => {
     try {
-      const input = api.parks.list.input?.parse(req.query);
+      const query = api.parks.list.input?.parse(req.query);
+      const input = { ...query, city: toCity(query?.city) };
       // Per-user: derive completion from their Strava synced activities
       if (req.session?.userId) {
         const parks = await storage.getParksForUser(req.session.userId, input);
@@ -96,13 +98,14 @@ export async function registerRoutes(
   });
 
   app.get(api.parks.stats.path, async (req: any, res) => {
+    const params = { ...req.query, city: toCity(req.query.city) };
     // Per-user stats when logged in
     if (req.session?.userId) {
-      const stats = await storage.getStatsForUser(req.session.userId, req.query as any);
+      const stats = await storage.getStatsForUser(req.session.userId, params);
       return res.json(stats);
     }
     // Not logged in: return global stats with 0 completed
-    const stats = await storage.getParkStats(req.query as any);
+    const stats = await storage.getParkStats(params);
     res.json({ ...stats, completed: 0, percentage: 0 });
   });
 
@@ -114,7 +117,7 @@ export async function registerRoutes(
       return res.status(401).json({ error: "Login required" });
     }
     try {
-      const achievements = await storage.getBoroughAchievementsForUser(req.session.userId);
+      const achievements = await storage.getBoroughAchievementsForUser(req.session.userId, toCity(req.query.city));
       res.setHeader("Cache-Control", "private, max-age=60");
       res.json(achievements);
     } catch (err) {
@@ -129,7 +132,7 @@ export async function registerRoutes(
       return res.status(401).json({ error: "Login required" });
     }
     try {
-      const data = await storage.getGamificationForUser(req.session.userId);
+      const data = await storage.getGamificationForUser(req.session.userId, toCity(req.query.city));
       res.setHeader("Cache-Control", "private, max-age=30");
       res.json(data);
     } catch (err) {
@@ -139,7 +142,7 @@ export async function registerRoutes(
   });
 
   app.get(api.parks.filterOptions.path, async (req, res) => {
-    const options = await storage.getFilterOptions();
+    const options = await storage.getFilterOptions(toCity(req.query.city));
     res.json(options);
   });
 
@@ -272,7 +275,7 @@ export async function registerRoutes(
     }
 
     // Return the park with updated per-user completion status
-    const updatedParks = await storage.getParksForUser(req.session.userId);
+    const updatedParks = await storage.getParksForUser(req.session.userId, { city: toCity(park.city) });
     const updatedPark = updatedParks.find(p => p.id === id);
     res.json(updatedPark || park);
   });
@@ -568,9 +571,13 @@ out geom;
         return res.json({ facts: [], captions: [], titles: [] });
       }
 
+      // One run is always in one city, so the first park tells us which
+      const { name: cityName, region, path: cityPage } = CITIES[toCity(validParks[0]!.city)];
+      const siteUrl = `challenge.detour.food${cityPage === "/" ? "" : cityPage}`;
+
       const client = new Anthropic();
       const parkDescriptions = validParks.map(p => {
-        const parts = [`ID: ${p!.id}\nName: ${p!.name}\nBorough: ${p!.borough}\nType: ${p!.siteType}`];
+        const parts = [`ID: ${p!.id}\nName: ${p!.name}\n${region.One}: ${p!.borough}\nType: ${p!.siteType}`];
         if (p!.gardensTrustInfo) parts.push(`Gardens Trust info: ${p!.gardensTrustInfo}`);
         if (p!.address) parts.push(`Address: ${p!.address}`);
         return parts.join('\n');
@@ -603,9 +610,9 @@ out geom;
         output_config: { effort: "low", format: FUN_FACTS_FORMAT },
         messages: [{
           role: "user",
-          content: `You are a London runner who tracks green spaces at challenge.detour.food.
+          content: `You are a runner in ${cityName} who tracks green spaces at ${siteUrl}.
 ${runContext ? `\nRun context:\n${runContext}` : ""}
-Boroughs: ${boroughs}
+${region.Many}: ${boroughs}
 
 Parks visited:
 ${parkDescriptions}
@@ -616,18 +623,18 @@ Write:
 - titles: 3 titles for the Strava activity.
 
 Caption rules (write all 3):
-- Caption 1: milestone or number angle — e.g. "That's my 47th London park ticked off" or celebrate a round number if there's a milestone
-- Caption 2: focus on the specific parks/boroughs visited today
+- Caption 1: milestone or number angle — e.g. "That's my 47th ${cityName} park ticked off" or celebrate a round number if there's a milestone
+- Caption 2: focus on the specific parks/${region.many} visited today
 - Caption 3: a quirky or unexpected observation about one of the parks or the run
 
 All captions must:
 - Be 2–3 sentences, first person, casual — like a real runner posting, not a press release
 - NOT start with "Just" or "Amazing"
 - NOT use hashtags
-- At least one caption must naturally include the URL challenge.detour.food
+- At least one caption must naturally include the URL ${siteUrl}
 
 Title rules (write all 3, keep under 60 chars each):
-- Title 1: "Green Loop: N parks in [borough]" style
+- Title 1: "Green Loop: N parks in [${region.one}]" style
 - Title 2: feature the most interesting park name
 - Title 3: milestone title if relevant, otherwise a personal challenge angle`,
         }],

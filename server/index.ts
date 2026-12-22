@@ -4,6 +4,7 @@ import { sessionMiddleware } from "./session";
 import { registerRoutes } from "./routes";
 import { serveStatic } from "./static";
 import { ensureGiglParks } from "./gigl-import";
+import { ensureCityColumn, ensureEdinburghParks } from "./edinburgh-import";
 import { ensureAppTables } from "./app-tables";
 import { createServer } from "http";
 
@@ -83,6 +84,9 @@ app.use((req, res, next) => {
 });
 
 (async () => {
+  // Every page reads the parks table's city column, so make sure it exists before answering.
+  await ensureCityColumn().catch((err) => console.error("[Cities] Failed to add the city column:", err));
+
   await registerRoutes(httpServer, app);
 
   app.use((err: any, _req: Request, res: Response, next: NextFunction) => {
@@ -109,12 +113,14 @@ app.use((req, res, next) => {
   httpServer.listen(port, () => {
     log(`serving on port ${port}`);
     // Database set-up that runs in the background after the server is up (so health checks
-    // pass): new tables, then the one-time GiGL park switch. Failures are only logged — they
+    // pass): new tables, then the one-time park imports for London and Edinburgh. Failures are only logged — they
     // must never take the site down.
     ensureAppTables()
       .catch((err) => console.error("[App tables] Failed:", err))
       .then(() => ensureGiglParks())
-      .catch((err) => console.error("[GiGL import] Failed:", err));
+      .catch((err) => console.error("[GiGL import] Failed:", err))
+      .then(() => ensureEdinburghParks())
+      .catch((err) => console.error("[Edinburgh import] Failed:", err));
   });
 })().catch((err) => {
   console.error("=== STARTUP CRASH ===");

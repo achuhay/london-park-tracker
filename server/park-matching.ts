@@ -24,16 +24,26 @@ const PIN_RADIUS_METRES = 30;
 // Size of the grid squares used to find which parks are near each point of a route.
 const GRID_CELL_METRES = 250;
 
-// Flat projection around central London: accurate to well under 1% across Greater London,
-// and lets us work in metres with plain arithmetic.
+// Flat projection that lets us work in metres with plain arithmetic, accurate to well under 1%
+// across each city. A degree of longitude gets shorter the further north you are, so Edinburgh
+// needs its own scale (London's would stretch everything there by 11% east–west). Anything
+// north of 54° uses Edinburgh's; London's numbers are exactly as before.
 const LAT0 = 51.5;
 const LNG0 = -0.12;
+const NORTHERN_FROM_LAT = 54;
+const EDINBURGH_LAT = 55.95;
 const METRES_PER_DEG_LNG = Math.cos((LAT0 * Math.PI) / 180) * 111320;
+const METRES_PER_DEG_LNG_NORTH = Math.cos((EDINBURGH_LAT * Math.PI) / 180) * 111320;
 const METRES_PER_DEG_LAT = 110540;
-const project = (lat: number, lng: number): [number, number] => [
-  (lng - LNG0) * METRES_PER_DEG_LNG,
+export const project = (lat: number, lng: number): [number, number] => [
+  (lng - LNG0) * (lat > NORTHERN_FROM_LAT ? METRES_PER_DEG_LNG_NORTH : METRES_PER_DEG_LNG),
   (lat - LAT0) * METRES_PER_DEG_LAT,
 ];
+/** The reverse of project(): metres back to [lat, lng]. */
+export const unproject = (x: number, y: number): [number, number] => {
+  const lat = y / METRES_PER_DEG_LAT + LAT0;
+  return [lat, x / (lat > NORTHERN_FROM_LAT ? METRES_PER_DEG_LNG_NORTH : METRES_PER_DEG_LNG) + LNG0];
+};
 
 interface Ring { xs: Float64Array; ys: Float64Array }
 interface Shape { outer: Ring; holes: Ring[] }

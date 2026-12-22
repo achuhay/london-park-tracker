@@ -3,7 +3,8 @@ import { parks, parkVisits, stravaActivities, type Park, type InsertPark, type U
 import { users } from "@shared/models/auth";
 import { eq, ilike, and, or, sql, desc, inArray } from "drizzle-orm";
 import type { GamificationResponse } from "@shared/gamification";
-import { MILESTONE_BADGES, LOCAL_LEGEND_TIERS, STREAK_BADGES } from "@shared/milestones";
+import { getMilestoneBadges, EDINBURGH_SEVEN_HILLS, LOCAL_LEGEND_TIERS, STREAK_BADGES } from "@shared/milestones";
+import { CITIES, isNorthSide, type CitySlug } from "@shared/cities";
 import { osgbToWgs84 } from "@shared/coordinates";
 // Import auth storage to re-export it, keeping storage centralization
 export { authStorage, type IAuthStorage } from "./replit_integrations/auth/storage";
@@ -16,7 +17,7 @@ export interface IStorage {
   updatePark(id: number, updates: UpdateParkRequest): Promise<Park>;
   deletePark(id: number): Promise<void>;
   getParkStats(params?: ParksQueryParams): Promise<ParkStats>;
-  getFilterOptions(): Promise<{ boroughs: string[]; siteTypes: string[]; accessCategories: string[] }>;
+  getFilterOptions(city: CitySlug): Promise<{ boroughs: string[]; siteTypes: string[]; accessCategories: string[] }>;
   getAmbiguousParks(): Promise<Park[]>;
   
   // Bulk operations (for import)
@@ -26,6 +27,10 @@ export interface IStorage {
 export class DatabaseStorage implements IStorage {
   async getParks(params?: ParksQueryParams): Promise<Park[]> {
     const conditions = [];
+
+    if (params?.city) {
+      conditions.push(eq(parks.city, params.city));
+    }
 
     if (params?.borough) {
       const boroughs = params.borough.split(',').map(b => b.trim()).filter(b => b);
@@ -205,11 +210,15 @@ export class DatabaseStorage implements IStorage {
   // Compute per-user borough achievement tiers.
   // Uses the same visit-join logic as getParksForUser but with a single aggregation query
   // for performance — avoids loading all 2600 parks into memory.
-  async getBoroughAchievementsForUser(userId: string): Promise<BoroughAchievement[]> {
+  // Leave out the city to get every city's boroughs/wards in one list.
+  async getBoroughAchievementsForUser(userId: string, city?: CitySlug): Promise<BoroughAchievement[]> {
+    const inCity = city ? eq(parks.city, city) : undefined;
+
     // Step 1: total parks per borough (global, same for everyone)
     const totals = await db
       .select({ borough: parks.borough, total: sql<number>`cast(count(*) as int)` })
       .from(parks)
+      .where(inCity)
       .groupBy(parks.borough);
 
     // Step 2: parks this user has completed, per borough
@@ -219,7 +228,7 @@ export class DatabaseStorage implements IStorage {
       .from(parkVisits)
       .innerJoin(stravaActivities, eq(parkVisits.activityId, stravaActivities.id))
       .innerJoin(parks, eq(parkVisits.parkId, parks.id))
-      .where(eq(stravaActivities.userId, userId))
+      .where(and(eq(stravaActivities.userId, userId), inCity))
       .groupBy(parks.borough);
 
     const completedMap = new Map(completedRows.map(r => [r.borough, r.completed]));
@@ -231,12 +240,12 @@ export class DatabaseStorage implements IStorage {
       );
   }
 
-  async getFilterOptions(): Promise<{ boroughs: string[]; siteTypes: string[]; accessCategories: string[] }> {
+  async getFilterOptions(city: CitySlug): Promise<{ boroughs: string[]; siteTypes: string[]; accessCategories: string[] }> {
     const allParks = await db.select({
       borough: parks.borough,
       siteType: parks.siteType,
       accessCategory: parks.accessCategory,
-    }).from(parks);
+    }).from(parks).where(eq(parks.city, city));
     
     const boroughs = [...new Set(allParks.map(p => p.borough))].sort();
     const siteTypes = [...new Set(allParks.map(p => p.siteType))].sort();
@@ -251,19 +260,24 @@ export class DatabaseStorage implements IStorage {
       .orderBy(parks.name);
   }
 
-  async getGamificationForUser(userId: string): Promise<GamificationResponse> {
+  // Badges, streaks and leaderboards are kept separately for each city: only visits to that
+  // city's parks count, so running in Edinburgh never changes a London number (or vice versa).
+  async getGamificationForUser(userId: string, city: CitySlug): Promise<GamificationResponse> {
+    const userVisitsInCity = and(eq(stravaActivities.userId, userId), eq(parks.city, city));
+
     // ── 1. Unique visit count ──────────────────────────────────────────────────
     const visitCountRows = await db
       .select({ count: sql<number>`cast(count(distinct ${parkVisits.parkId}) as int)` })
       .from(parkVisits)
       .innerJoin(stravaActivities, eq(parkVisits.activityId, stravaActivities.id))
-      .where(eq(stravaActivities.userId, userId));
+      .innerJoin(parks, eq(parkVisits.parkId, parks.id))
+      .where(userVisitsInCity);
     const visitCount = visitCountRows[0]?.count ?? 0;
 
     // ── 2. Milestone badges — computed from visitCount in shared/milestones.ts ─
     // We return visitCount and let the client compute which ones are earned,
     // but also compute here for server-side badge checks.
-    const milestoneEarned = MILESTONE_BADGES
+    const milestoneEarned = getMilestoneBadges(city)
       .filter(b => visitCount >= b.threshold)
       .map(b => b.id);
 
@@ -272,7 +286,8 @@ export class DatabaseStorage implements IStorage {
       .select({ visitDate: parkVisits.visitDate })
       .from(parkVisits)
       .innerJoin(stravaActivities, eq(parkVisits.activityId, stravaActivities.id))
-      .where(eq(stravaActivities.userId, userId))
+      .innerJoin(parks, eq(parkVisits.parkId, parks.id))
+      .where(userVisitsInCity)
       .orderBy(desc(parkVisits.visitDate));
 
     const streakResult = computeStreaks(visitDates.map(r => r.visitDate));
@@ -281,7 +296,7 @@ export class DatabaseStorage implements IStorage {
     const distanceRow = await db
       .select({ totalMeters: sql<number>`coalesce(sum(${stravaActivities.distance}), 0)` })
       .from(stravaActivities)
-      .where(eq(stravaActivities.userId, userId));
+      .where(runsCountedFor(userId, city));
     const totalKm = Math.round((distanceRow[0]?.totalMeters ?? 0) / 100) / 10;
 
     // Best single run: most parks linked to one activity
@@ -292,7 +307,8 @@ export class DatabaseStorage implements IStorage {
       })
       .from(parkVisits)
       .innerJoin(stravaActivities, eq(parkVisits.activityId, stravaActivities.id))
-      .where(eq(stravaActivities.userId, userId))
+      .innerJoin(parks, eq(parkVisits.parkId, parks.id))
+      .where(userVisitsInCity)
       .groupBy(stravaActivities.stravaId)
       .orderBy(desc(sql`count(${parkVisits.parkId})`))
       .limit(1);
@@ -300,7 +316,7 @@ export class DatabaseStorage implements IStorage {
     const bestRunActivityId = bestRunRows[0]?.activityId ?? null;
 
     // ── 5. Next borough unlocks ────────────────────────────────────────────────
-    const boroughAchievements = await this.getBoroughAchievementsForUser(userId);
+    const boroughAchievements = await this.getBoroughAchievementsForUser(userId, city);
     const nextUnlocks = boroughAchievements
       .filter(a => a.nextTier !== null && a.tier !== "king")
       .sort((a, b) => a.parksToNextTier - b.parksToNextTier)
@@ -313,7 +329,7 @@ export class DatabaseStorage implements IStorage {
       }));
 
     // ── 6. Activity badges ─────────────────────────────────────────────────────
-    const activityBadgesEarned = await computeActivityBadges(userId);
+    const activityBadgesEarned = await computeActivityBadges(userId, city);
 
     // ── 7. Local legend — parks with ≥3 visits ────────────────────────────────
     const localLegendRows = await db
@@ -325,10 +341,10 @@ export class DatabaseStorage implements IStorage {
       .from(parkVisits)
       .innerJoin(stravaActivities, eq(parkVisits.activityId, stravaActivities.id))
       .innerJoin(parks, eq(parkVisits.parkId, parks.id))
-      .where(eq(stravaActivities.userId, userId))
+      .where(userVisitsInCity)
       .groupBy(parkVisits.parkId, parks.name)
       .having(sql`count(*) >= 3`)
-      .orderBy(desc(sql`count(*)`));
+      .orderBy(desc(sql`count(*)`), parks.name);
 
     const localLegend = localLegendRows.map(r => {
       const tier = LOCAL_LEGEND_TIERS.slice().reverse().find(t => r.visitCount >= t.threshold);
@@ -341,7 +357,7 @@ export class DatabaseStorage implements IStorage {
     });
 
     // ── 8. Leaderboards ────────────────────────────────────────────────────────
-    const leaderboards = await computeLeaderboards();
+    const leaderboards = await computeLeaderboards(city);
 
     // ── 9. Streak badges ───────────────────────────────────────────────────────
     const streakBadgesEarned = STREAK_BADGES
@@ -411,8 +427,20 @@ function computeStreaks(dates: (Date | null)[]): { current: number; best: number
   return { current, best, activeThisWeek };
 }
 
+/**
+ * Which of a user's runs count towards distance and time-of-day badges. London counts every run,
+ * as it always has; other cities only count runs that visited one of their parks.
+ */
+function runsCountedFor(userId: string, city: CitySlug) {
+  const own = eq(stravaActivities.userId, userId);
+  if (city === "london") return own;
+  return and(own, sql`EXISTS (
+    SELECT 1 FROM park_visits v JOIN parks p ON p.id = v.park_id
+    WHERE v.activity_id = ${stravaActivities.id} AND p.city = ${city})`);
+}
+
 // ── Activity badge computation ─────────────────────────────────────────────────
-async function computeActivityBadges(userId: string): Promise<string[]> {
+async function computeActivityBadges(userId: string, city: CitySlug): Promise<string[]> {
   const earned: string[] = [];
 
   // Fetch all visits with joined data needed for badge checks
@@ -427,11 +455,13 @@ async function computeActivityBadges(userId: string): Promise<string[]> {
       isRoyal: parks.isRoyalPark,
       northOfThames: parks.northOfThames,
       latitude: parks.latitude,
+      longitude: parks.longitude,
+      siteRef: parks.siteRef,
     })
     .from(parkVisits)
     .innerJoin(stravaActivities, eq(parkVisits.activityId, stravaActivities.id))
     .innerJoin(parks, eq(parkVisits.parkId, parks.id))
-    .where(eq(stravaActivities.userId, userId))
+    .where(and(eq(stravaActivities.userId, userId), eq(parks.city, city)))
     .orderBy(parkVisits.visitDate);
 
   if (visits.length === 0) return earned;
@@ -439,7 +469,8 @@ async function computeActivityBadges(userId: string): Promise<string[]> {
   // Borough sets
   const allBoroughs = new Set(visits.map(v => v.borough));
   if (allBoroughs.size >= 1) earned.push("explorer");
-  if (allBoroughs.size >= 33) earned.push("all_33");
+  const { regionCount } = CITIES[city];
+  if (allBoroughs.size >= regionCount) earned.push(`all_${regionCount}`); // "all_33" in London
 
   // Borough hopper: 5 different boroughs in one ISO week
   const boroughsByWeek = new Map<string, Set<string>>();
@@ -464,9 +495,15 @@ async function computeActivityBadges(userId: string): Promise<string[]> {
   }
   if (Array.from(newByMonth.values()).some(s => s.size >= 5)) earned.push("new_horizons");
 
-  // Royal Flush: all 8 royal parks
+  // Seven Hills: a park on each of Edinburgh's seven hills
+  if (city === "edinburgh") {
+    const visitedRefs = new Set(visits.map(v => v.siteRef));
+    if (EDINBURGH_SEVEN_HILLS.every(refs => refs.some(ref => visitedRefs.has(ref)))) earned.push("seven_hills");
+  }
+
+  // Royal Flush: all 8 royal parks (London only)
   const royalVisited = new Set(visits.filter(v => v.isRoyal).map(v => v.parkId));
-  const totalRoyalParks = await db.select({ count: sql<number>`cast(count(*) as int)` }).from(parks).where(eq(parks.isRoyalPark, true));
+  const totalRoyalParks = await db.select({ count: sql<number>`cast(count(*) as int)` }).from(parks).where(and(eq(parks.isRoyalPark, true), eq(parks.city, city)));
   if (totalRoyalParks[0]?.count > 0 && royalVisited.size >= totalRoyalParks[0].count) earned.push("royal_flush");
 
   // Both Sides: north and south in same ISO week
@@ -474,7 +511,7 @@ async function computeActivityBadges(userId: string): Promise<string[]> {
   const southByWeek = new Map<string, boolean>();
   for (const v of visits) {
     const w = getISOWeek(new Date(v.visitDate!));
-    const north = v.northOfThames !== null ? v.northOfThames : (v.latitude !== null ? v.latitude! > 51.505 : null);
+    const north = v.northOfThames ?? (v.latitude !== null && v.longitude !== null ? isNorthSide(city, v.latitude, v.longitude) : null);
     if (north === true) northByWeek.set(w, true);
     if (north === false) southByWeek.set(w, true);
   }
@@ -507,7 +544,7 @@ async function computeActivityBadges(userId: string): Promise<string[]> {
   const activityDistances = await db
     .select({ distance: stravaActivities.distance })
     .from(stravaActivities)
-    .where(eq(stravaActivities.userId, userId));
+    .where(runsCountedFor(userId, city));
   const totalMeters = activityDistances.reduce((s, r) => s + (r.distance ?? 0), 0);
   if (totalMeters >= 10000)  earned.push("10k_green");
   if (totalMeters >= 42200)  earned.push("marathon_miles");
@@ -550,7 +587,7 @@ async function computeActivityBadges(userId: string): Promise<string[]> {
   const activityTimes = await db
     .select({ startDate: stravaActivities.startDate })
     .from(stravaActivities)
-    .where(eq(stravaActivities.userId, userId));
+    .where(runsCountedFor(userId, city));
   for (const { startDate } of activityTimes) {
     const h = new Date(startDate).getUTCHours();
     if (h < 7)  earned.push("early_bird");
@@ -571,7 +608,7 @@ async function computeActivityBadges(userId: string): Promise<string[]> {
 }
 
 // ── Leaderboard computation ────────────────────────────────────────────────────
-async function computeLeaderboards() {
+async function computeLeaderboards(city: CitySlug) {
   // Global: total unique parks per user (visible users only)
   const globalRows = await db
     .select({
@@ -581,7 +618,8 @@ async function computeLeaderboards() {
     .from(parkVisits)
     .innerJoin(stravaActivities, eq(parkVisits.activityId, stravaActivities.id))
     .innerJoin(users, eq(stravaActivities.userId, users.id))
-    .where(sql`${users.showOnLeaderboard} is not false`)
+    .innerJoin(parks, eq(parkVisits.parkId, parks.id))
+    .where(and(sql`${users.showOnLeaderboard} is not false`, eq(parks.city, city)))
     .groupBy(stravaActivities.userId)
     .orderBy(desc(sql`count(distinct ${parkVisits.parkId})`))
     .limit(10);
@@ -609,7 +647,9 @@ async function computeLeaderboards() {
     .from(parkVisits)
     .innerJoin(stravaActivities, eq(parkVisits.activityId, stravaActivities.id))
     .innerJoin(users, eq(stravaActivities.userId, users.id))
+    .innerJoin(parks, eq(parkVisits.parkId, parks.id))
     .where(and(
+      eq(parks.city, city),
       sql`${users.showOnLeaderboard} is not false`,
       sql`${parkVisits.visitDate} >= ${thisWeekStart}`
     ))
@@ -639,7 +679,8 @@ async function computeLeaderboards() {
     .from(parkVisits)
     .innerJoin(stravaActivities, eq(parkVisits.activityId, stravaActivities.id))
     .innerJoin(users, eq(stravaActivities.userId, users.id))
-    .where(sql`${users.showOnLeaderboard} is not false`)
+    .innerJoin(parks, eq(parkVisits.parkId, parks.id))
+    .where(and(sql`${users.showOnLeaderboard} is not false`, eq(parks.city, city)))
     .groupBy(stravaActivities.userId, stravaActivities.id)
     .orderBy(desc(sql`count(${parkVisits.parkId})`))
     .limit(10);

@@ -1,5 +1,7 @@
 import { useState } from "react";
+import { Link } from "wouter";
 import { useGamification } from "@/hooks/use-gamification";
+import { useCity } from "@/hooks/use-city";
 import { useBoroughAchievements } from "@/hooks/use-parks";
 import { buildBoroughAchievement } from "@shared/schema";
 
@@ -39,11 +41,15 @@ function LeaderRow({
 export default function Leaderboards() {
   const [tab, setTab] = useState<Tab>("global");
   const { data } = useGamification();
+  const city = useCity();
 
   return (
     <div className="min-h-screen bg-background p-4 pb-20 max-w-2xl mx-auto space-y-6">
       <div>
-        <h1 className="text-2xl font-bold">Leaderboards 🏅</h1>
+        <Link href={city.path} className="text-xs font-semibold text-muted-foreground hover:text-foreground transition-colors">
+          ← {city.challengeName}
+        </Link>
+        <h1 className="text-2xl font-bold mt-1">Leaderboards 🏅</h1>
         <p className="text-sm text-muted-foreground mt-1">How do you stack up?</p>
       </div>
 

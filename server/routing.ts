@@ -17,7 +17,7 @@ import type { Express, Request, Response } from "express";
 import { z } from "zod";
 import type { Park } from "@shared/schema";
 import { storage } from "./storage";
-import { buildParkIndex, matchRoute, parksContainingPoint, type ParkIndex } from "./park-matching";
+import { buildParkIndex, matchRoute, parksContainingPoint, project, unproject, type ParkIndex } from "./park-matching";
 
 type LatLng = [number, number];
 /** [lat, lng, elevation in metres or null] */
@@ -250,12 +250,9 @@ async function snapToPaths(points: LatLng[], radiusM: number): Promise<(LatLng |
 
 // ─── Park geometry helpers ──────────────────────────────────────────────────
 
-// Flat projection around central London (same as park-matching.ts) so we can work in metres.
-const LAT0 = 51.5, LNG0 = -0.12;
-const M_PER_LNG = Math.cos((LAT0 * Math.PI) / 180) * 111320;
-const M_PER_LAT = 110540;
-const toXY = (lat: number, lng: number): LatLng => [(lng - LNG0) * M_PER_LNG, (lat - LAT0) * M_PER_LAT];
-const toLatLng = (x: number, y: number): LatLng => [y / M_PER_LAT + LAT0, x / M_PER_LNG + LNG0];
+// The same flat projection the matching rule uses, so we can work in metres.
+const toXY = project;
+const toLatLng = unproject;
 
 function haversineM(a: LatLng | TrackPoint, b: LatLng | TrackPoint): number {
   const R = 6371000;
@@ -575,7 +572,7 @@ export function registerRoutingRoutes(app: Express) {
     }
     const parsed = planSchema.safeParse(req.body);
     if (!parsed.success) {
-      return res.status(400).json({ message: "A route needs between 2 and 100 stops, all in or near London." });
+      return res.status(400).json({ message: "A route needs between 2 and 100 stops, all in or near the city." });
     }
     try {
       res.json(await planRoute(parsed.data.stops, parsed.data.loop));

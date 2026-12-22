@@ -1,6 +1,11 @@
 // Static config for all badge definitions.
 // Milestone earned status is computed client-side from visitCount.
 // Other badges are computed server-side in /api/gamification.
+//
+// Badges are earned separately in each city. Pages and server code should use the
+// get…Badges(city) functions, which swap in the city's own names and thresholds.
+
+import { CITIES, type CitySlug } from "./cities";
 
 export interface MilestoneBadge {
   id: string;
@@ -19,6 +24,17 @@ export const MILESTONE_BADGES: MilestoneBadge[] = [
   { id: "parks_250",   emoji: "🌳", threshold: 250, name: "Park Regular",            flavour: "London knows your face." },
   { id: "parks_500",   emoji: "🏆", threshold: 500, name: "London's Parks Are Yours",flavour: "You've done it. All of it." },
 ];
+
+// Edinburgh has about 320 parks in total, so its last two steps are smaller than London's.
+const EDINBURGH_MILESTONE_BADGES: MilestoneBadge[] = [
+  ...MILESTONE_BADGES.filter(b => b.threshold <= 100),
+  { id: "parks_200",   emoji: "🌳", threshold: 200, name: "Park Regular",               flavour: "Edinburgh knows your face." },
+  { id: "parks_300",   emoji: "🏆", threshold: 300, name: "Edinburgh's Parks Are Yours", flavour: "You've done it. Near enough all of it." },
+];
+
+export function getMilestoneBadges(city: CitySlug): MilestoneBadge[] {
+  return city === "edinburgh" ? EDINBURGH_MILESTONE_BADGES : MILESTONE_BADGES;
+}
 
 export interface StreakBadge {
   id: string;
@@ -68,6 +84,16 @@ export const BOROUGH_COLLECTOR_BADGES: BoroughCollectorBadge[] = [
   { id: "king_of_london",   emoji: "👑", name: "King of London",   flavour: "Three boroughs, completely finished. Royalty.",requiredTier: "king",   requiredCount: 3  },
 ];
 
+export function getBoroughCollectorBadges(city: CitySlug): BoroughCollectorBadge[] {
+  if (city === "london") return BOROUGH_COLLECTOR_BADGES;
+  const { name, region } = CITIES[city];
+  return BOROUGH_COLLECTOR_BADGES.map(b => ({
+    ...b,
+    ...(b.id === "king_of_london" ? { id: `king_of_${city}`, name: `King of ${name}` } : {}),
+    flavour: b.flavour.replace("boroughs", region.many),
+  }));
+}
+
 export interface ActivityBadge {
   id: string;
   emoji: string;
@@ -106,4 +132,37 @@ export const ACTIVITY_BADGES: ActivityBadge[] = [
   // Social
   { id: "top_of_borough",     emoji: "🥇", name: "Top of the Borough", category: "social", flavour: "#1 on a borough leaderboard." },
   { id: "dethroned",          emoji: "⚔️", name: "Dethroned",           category: "social", flavour: "Someone took your crown. Time to fight back." },
+];
+
+// Edinburgh's versions of the badges that only make sense in London. Everything else is shared.
+const EDINBURGH_ACTIVITY_BADGES: ActivityBadge[] = [
+  { id: "explorer",       emoji: "🧭", name: "Explorer",        category: "geography",   flavour: "First visit to a brand new ward." },
+  { id: "borough_hopper", emoji: "🗺️", name: "Ward Hopper",     category: "geography",   flavour: "Five wards in one week." },
+  { id: "new_horizons",   emoji: "🌍", name: "New Horizons",    category: "geography",   flavour: "Five new wards in one month." },
+  { id: "all_17",         emoji: "🏙️", name: "All 17",          category: "geography",   flavour: "A park in every Edinburgh ward." },
+  { id: "seven_hills",    emoji: "⛰️", name: "Seven Hills",     category: "geography",   flavour: "All seven of Edinburgh's hills. Legs of steel." },
+  { id: "both_sides",     emoji: "🏰", name: "Both Sides",      category: "geography",   flavour: "North and south of Princes Street in one week." },
+  ...ACTIVITY_BADGES
+    .filter(b => b.category !== "geography")
+    .map(b => b.id === "top_of_borough"
+      ? { ...b, name: "Top of the Ward", flavour: "#1 on a ward leaderboard." }
+      : b),
+];
+
+export function getActivityBadges(city: CitySlug): ActivityBadge[] {
+  return city === "edinburgh" ? EDINBURGH_ACTIVITY_BADGES : ACTIVITY_BADGES;
+}
+
+/**
+ * Edinburgh's seven hills, as council site references (parks.siteRef). Each entry is one hill;
+ * visiting any of its parks counts.
+ */
+export const EDINBURGH_SEVEN_HILLS: string[][] = [
+  ["EDI NAT 8"],                // Arthur's Seat (Holyrood Park)
+  ["EDI CIV 4"],                // Castle Rock (Castle Esplanade)
+  ["EDI PG 4"],                 // Calton Hill
+  ["EDI NAT 89"],               // Corstorphine Hill
+  ["EDI NAT 51", "EDI NAT 55"], // Craiglockhart Hill (Wester or Easter)
+  ["EDI GC 6"],                 // Braid Hills
+  ["EDI NAT 44"],               // Blackford Hill (with the Hermitage of Braid)
 ];

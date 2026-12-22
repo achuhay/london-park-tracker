@@ -12,6 +12,7 @@ import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { LocationSearch } from "@/components/LocationSearch";
+import { useCity } from "@/hooks/use-city";
 import type { PlannerNotice, RoutePlanner } from "@/hooks/use-route-planner";
 import { buildGpx, formatDuration, formatKm, haversineKm, routeTitle, type PlanStop } from "@/lib/route-planner";
 import { cn } from "@/lib/utils";
@@ -41,6 +42,7 @@ interface RoutePlannerPanelProps {
 
 export function RoutePlannerPanel({ planner, allParks, compact = false }: RoutePlannerPanelProps) {
   const { plan, result, parkStatus, parksById } = planner;
+  const city = useCity();
   const [targetKm, setTargetKm] = useState(8);
   const [notice, setNotice] = useState<PlannerNotice | null>(null);
   const [locating, setLocating] = useState(false);
@@ -95,7 +97,7 @@ export function RoutePlannerPanel({ planner, allParks, compact = false }: RouteP
     if (!live) return null;
     const title = routeTitle(plan, live);
     const names = new Map(Array.from(parksById.entries()).map(([id, p]) => [id, p.name]));
-    const gpx = buildGpx(plan, live, names, title);
+    const gpx = buildGpx(plan, live, names, title, city.challengeName);
     const fileName = `detour-${counted.length}-parks-${live.distanceKm.toFixed(1)}km.gpx`;
     return { gpx, fileName, title };
   };
